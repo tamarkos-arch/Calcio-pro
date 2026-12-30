@@ -22,11 +22,12 @@ LEGHE = {
 }
 
 HEADERS = {"User-Agent": "Mozilla/5.0"}
-BASE_ESPN = "https://" + "site.api.espn.com" + "/apis/site/v2/sports/soccer"
+BASE_SITE = "https://" + "https://espn.com" + "/apis/site/v2/sports/soccer"
+BASE_API = "https://" + "https://espn.com" + "/apis/v2/sports/soccer"
 
 @st.cache_data(ttl=1800)
 def get_standings(slug):
-    url = f"{BASE_ESPN}/{slug}/standings"
+    url = f"{BASE_API}/{slug}/standings"
     stats = {}
     try:
         r = requests.get(url, headers=HEADERS, timeout=8)
@@ -36,14 +37,16 @@ def get_standings(slug):
                     name = entry["team"]["displayName"]
                     s_map = {s["name"]: s.get("value", 0) for s in entry.get("stats", list())}
                     gp = max(1, s_map.get("gamesPlayed", 1))
-                    stats[name] = {"gf": s_map.get("pointsFor", gp * 1.3) / gp, "ga": s_map.get("pointsAgainst", gp * 1.2) / gp}
+                    gf = s_map.get("pointsFor", gp * 1.3)
+                    ga = s_map.get("pointsAgainst", gp * 1.2)
+                    stats[name] = {"gf": gf / gp, "ga": ga / gp}
     except Exception:
         pass
     return stats
 
 @st.cache_data(ttl=1800)
 def get_scorers(slug, team_id):
-    url = f"{BASE_ESPN}/{slug}/teams/{team_id}/roster"
+    url = f"{BASE_SITE}/{slug}/teams/{team_id}/roster"
     names = list()
     try:
         r = requests.get(url, headers=HEADERS, timeout=6)
@@ -69,7 +72,7 @@ def fetch_all_matches(selected_names, start_d, end_d):
         slug = LEGHE[lega_nome]
         standings = get_standings(slug)
         for d_str in dates_list:
-            url = f"{BASE_ESPN}/{slug}/scoreboard?dates={d_str}"
+            url = f"{BASE_SITE}/{slug}/scoreboard?dates={d_str}"
             try:
                 r = requests.get(url, headers=HEADERS, timeout=8)
                 if r.status_code != 200:
@@ -81,33 +84,55 @@ def fetch_all_matches(selected_names, start_d, end_d):
                     c_away = c1 if c0["homeAway"] == "home" else c0
                     h_name, a_name = c_home["team"]["displayName"], c_away["team"]["displayName"]
                     h_id, a_id = c_home["team"]["id"], c_away["team"]["id"]
+
                     hs = standings.get(h_name, {"gf": 1.35, "ga": 1.15})
                     as_ = standings.get(a_name, {"gf": 1.15, "ga": 1.35})
+
                     lh = max(0.35, min(3.5, (hs["gf"] * 1.12 + as_["ga"]) / 2))
                     la = max(0.30, min(3.2, (as_["gf"] * 0.92 + hs["ga"]) / 2))
+
                     mat = np.zeros((6, 6))
                     for i in range(6):
                         for j in range(6):
                             mat[i, j] = ((math.exp(-lh) * (lh ** i)) / math.factorial(i)) * ((math.exp(-la) * (la ** j)) / math.factorial(j))
                     mat /= np.sum(mat)
+
                     p1, px, p2 = float(np.sum(np.tril(mat, -1))), float(np.sum(np.diag(mat))), float(np.sum(np.triu(mat, 1)))
                     p_under = sum(mat[i, j] for i in range(6) for j in range(6) if i + j <= 2)
+                    p_over = 1.0 - p_under
                     p_gg = sum(mat[i, j] for i in range(1, 6) for j in range(1, 6))
+                    p_ng = 1.0 - p_gg
+
                     mercati = {
-                        "Segno 1 (Casa)": p1, "Segno X (Pareggio)": px, "Segno 2 (Trasferta)": p2,
-                        "Doppia Chance 1X": p1 + px, "Doppia Chance X2": px + p2, "Doppia Chance 12": p1 + p2,
-                        "Over 2.5 Gol": 1.0 - p_under, "Under 2.5 Gol": p_under,
-                        "Gol (Entrambe Segnano)": p_gg, "NoGol": 1.0 - p_gg
+                        "Segno 1 (Casa)": p1,
+                        "Segno X (Pareggio)": px,
+                        "Segno 2 (Trasferta)": p2,
+                        "Over 2.5 Gol": p_over,
+                        "Under 2.5 Gol": p_under,
+                        "Gol (Entrambe Segnano)": p_gg,
+                        "NoGol": p_ng
                     }
-                    best_m = max(mercati.items(), key=lambda x: x[1])
+                    if p1 >= 0.52:
+                        mercati["Doppia Chance 1X"] = (p1 + px) * 0.85
+                    if p2 >= 0.52:
+                        mercati["Doppia Chance X2"] = (px + p2) * 0.85
+
+                    best_key = max(mercati, key=mercati.get)
+                    real_prob = {
+                        "Segno 1 (Casa)": p1, "Segno X (Pareggio)": px, "Segno 2 (Trasferta)": p2,
+                        "Doppia Chance 1X": p1 + px, "Doppia Chance X2": px + p2,
+                        "Over 2.5 Gol": p_over, "Under 2.5 Gol": p_under,
+                        "Gol (Entrambe Segnano)": p_gg, "NoGol": p_ng
+                    }[best_key]
+
                     esatti = sorted([(f"{i}-{j}", float(mat[i, j])) for i in range(5) for j in range(5)], key=lambda x: x[1], reverse=True)
                     dt_obj = datetime.strptime(ev["date"][:16], "%Y-%m-%dT%H:%M")
                     matches.append({
                         "Lega": lega_nome, "Slug": slug, "Data": dt_obj.strftime("%d/%m %H:%M"),
                         "Partita": f"{h_name} - {a_name}", "Casa": h_name, "Trasferta": a_name,
                         "h_id": h_id, "a_id": a_id, "lh": lh, "la": la, "px": px,
-                        "Best_Giocata": best_m[0], "Best_Prob": best_m[1],
-                        "Quota": round(1 / max(0.05, best_m[1]), 2), "Top_Esatti": esatti[:3]
+                        "Best_Giocata": best_key, "Best_Prob": real_prob,
+                        "Quota": round(1 / max(0.05, real_prob), 2), "Top_Esatti": esatti[:3]
                     })
             except Exception:
                 continue
@@ -178,10 +203,3 @@ with t3:
 with t4:
     st.subheader("Top 6 Marcatori Reali più Probabili")
     lista_marcatori = list()
-    for m in sorted(partite, key=lambda x: max(x["lh"], x["la"]), reverse=True)[:4]:
-        giocatori = get_scorers(m["Slug"], m["h_id"]) if m["lh"] >= m["la"] else get_scorers(m["Slug"], m["a_id"])
-        sq, xg = (m["Casa"], m["lh"]) if m["lh"] >= m["la"] else (m["Trasferta"], m["la"])
-        for idx, nome in enumerate(giocatori[:2]):
-            prob_gol = min(0.65, max(0.18, (xg * 0.28) - (idx * 0.05)))
-            lista_marcatori.append({"Giocatore": nome, "Squadra": sq, "Partita": m["Partita"], "Probabilità %": f"{prob_gol:.1%}", "Quota Equa": round(1 / prob_gol, 2), "_sort": prob_gol})
-    st.dataframe(pd.DataFrame(sorted(lista_marcatori, key=lambda x: x["_sort"], reverse=True)[:6]).drop(columns=["_sort"], errors="ignore"), use_container_width=True, hide_index=True)
