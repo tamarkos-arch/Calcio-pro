@@ -53,10 +53,15 @@ def get_scorers(slug, team_id):
     try:
         r = requests.get(url, headers=HEADERS, timeout=6)
         if r.status_code == 200:
-            for a in r.json().get("athletes", list()):
-                pos = a.get("position", {}).get("name", "")
-                if any(k in pos.lower() for k in ["forward", "striker", "midfielder"]):
-                    names.append(a.get("displayName", ""))
+            athletes = r.json().get("athletes", list())
+            for a in athletes:
+                pos = str(a.get("position", {})).lower()
+                nome = a.get("displayName") or a.get("fullName")
+                if nome and ("goalkeeper" not in pos and "'g'" not in pos):
+                    if any(k in pos for k in ["forward", "striker", "midfielder", "'f'", "'m'", "attack"]):
+                        names.insert(0, nome)
+                    else:
+                        names.append(nome)
     except Exception:
         pass
     return names[:3]
@@ -202,8 +207,3 @@ with t3:
     with col_c:
         st.markdown("### 🧩 Sistema Integrale")
         for si in sorted(partite, key=lambda k: k["Best_Prob"], reverse=True)[:5]:
-            st.write(f"- **{si['Partita']}** → {'FISSA' if si['Best_Prob'] >= 0.65 else 'DOPPIA COPERTURA'}: **{si['Best_Giocata']}** ({si['Best_Prob']:.1%})")
-
-with t4:
-    st.subheader("Top 6 Marcatori Reali più Probabili")
-    lista_marcatori = list()
