@@ -22,7 +22,7 @@ LEGHE = {
 }
 
 HEADERS = {"User-Agent": "Mozilla/5.0"}
-BASE_ESPN = "https://espn.com"
+BASE_ESPN = "https://espn.com/apis/site/v2/sports/soccer" 
 
 @st.cache_data(ttl=1800)
 def get_standings(slug):
@@ -184,6 +184,4 @@ with t4:
         for idx, nome in enumerate(giocatori[:2]):
             prob_gol = min(0.65, max(0.18, (xg * 0.28) - (idx * 0.05)))
             lista_marcatori.append({"Giocatore": nome, "Squadra": sq, "Partita": m["Partita"], "Probabilità %": f"{prob_gol:.1%}", "Quota Equa": round(1 / prob_gol, 2), "_sort": prob_gol})
-    if lista_marcatori:
-        st.dataframe(pd.DataFrame(sorted(lista_marcatori, key=lambda x: x["_sort"], reverse=True)[:6]).drop(columns=["_sort"]), use_container_width=True, hide_index=True)
-    else:
+    st.dataframe(pd.DataFrame(sorted(lista_marcatori, key=lambda x: x["_sort"], reverse=True)[:6]).drop(columns=["_sort"], errors="ignore"), use_container_width=True, hide_index=True)
