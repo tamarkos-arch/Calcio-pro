@@ -40,30 +40,24 @@ def get_standings(slug):
 def get_scorers(slug, team_id):
     names = list()
     try:
-        r = requests.get(f"{BASE_SITE}/{slug}/teams/{team_id}?enable=leaders,stats", headers=HEADERS, timeout=6)
+        r = requests.get(f"{BASE_SITE}/{slug}/teams/{team_id}?enable=leaders", headers=HEADERS, timeout=6)
         if r.status_code == 200:
-            data = r.json()
-            for cat in data.get("team", {}).get("leaders", list()):
-                if "goal" in cat.get("name", "").lower() or "score" in cat.get("name", "").lower():
+            for cat in r.json().get("team", {}).get("leaders", list()):
+                if "goal" in cat.get("name", "").lower():
                     for ldr in cat.get("leaders", list()):
-                        nm = ldr.get("athlete", {}).get("displayName")
-                        if nm:
-                            names.append(nm)
-    except Exception:
-        pass
-    if len(names) < 2:
-        try:
+                        if ldr.get("athlete", {}).get("displayName"):
+                            names.append(ldr["athlete"]["displayName"])
+        if len(names) < 2:
             r2 = requests.get(f"{BASE_SITE}/{slug}/teams/{team_id}/roster", headers=HEADERS, timeout=6)
             if r2.status_code == 200:
                 for item in r2.json().get("athletes", list()):
-                    sub = item.get("items", [item]) if isinstance(item, dict) else list()
-                    for a in sub:
+                    for a in (item.get("items", [item]) if isinstance(item, dict) else list()):
                         pos = str(a.get("position", {})).lower()
                         nm = a.get("displayName")
-                        if nm and any(k in pos for k in ["forward", "striker", "'f'", "attack"]) and len(str(a.get("jersey", "99"))) <= 2 and int(a.get("jersey", 99) or 99) < 35:
+                        if nm and any(k in pos for k in ["forward", "striker", "'f'", "attack"]) and int(str(a.get("jersey") or "99")[:2]) < 35:
                             names.append(nm)
-        except Exception:
-            pass
+    except Exception:
+        pass
     return list(dict.fromkeys(names))[:2]
 
 @st.cache_data(ttl=900)
@@ -174,7 +168,6 @@ with t3:
             st.write(f"- **{si['Partita']}** → {'FISSA' if si['Best_Prob'] >= 0.65 else 'DOPPIA'}: **{si['Best_Giocata']}**")
 
 with t4:
-    st.subheader("Top 6 Marcatori Reali")
     lm = list()
     for m in sorted(partite, key=lambda x: max(x["lh"], x["la"]), reverse=True)[:5]:
         gl = get_scorers(m["Slug"], m["h_id"]) if m["lh"] >= m["la"] else get_scorers(m["Slug"], m["a_id"])
@@ -182,3 +175,4 @@ with t4:
         for idx, nm in enumerate(gl[:2]):
             pg = min(0.65, max(0.18, (xg * 0.28) - (idx * 0.05)))
             lm.append({"Giocatore": nm, "Squadra": sq, "Partita": m["Partita"], "Prob %": f"{pg:.1%}", "Quota": round(1 / pg, 2), "_s": pg})
+    st.dataframe(pd.DataFrame(sorted(lm, key=lambda x: x["_s"], reverse=True)[:6]).drop(columns=["_s"], errors="ignore"), use_container_width=True, hide_index=True)
