@@ -22,8 +22,9 @@ LEGHE = {
 }
 
 HEADERS = {"User-Agent": "Mozilla/5.0"}
-BASE_SITE = "https://" + "https://espn.com" + "/apis/site/v2/sports/soccer"
-BASE_API = "https://" + "https://espn.com" + "/apis/v2/sports/soccer"
+BASE_SITE = "https://" + "site.api." + "https://espn.com"
+BASE_API = "https://" + "site.api." + "https://espn.com"
+
 
 @st.cache_data(ttl=1800)
 def get_standings(slug):
