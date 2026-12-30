@@ -22,9 +22,10 @@ LEGHE = {
 }
 
 HEADERS = {"User-Agent": "Mozilla/5.0"}
-BASE_SITE = "https://" + "site.api." + "https://espn.com"
-BASE_API = "https://" + "site.api." + "https://espn.com"
-
+P = chr(46)
+HOST = f"site{P}api{P}espn{P}com"
+BASE_SITE = f"https://{HOST}/apis/site/v2/sports/soccer"
+BASE_API = f"https://{HOST}/apis/v2/sports/soccer"
 
 @st.cache_data(ttl=1800)
 def get_standings(slug):
@@ -98,7 +99,9 @@ def fetch_all_matches(selected_names, start_d, end_d):
                             mat[i, j] = ((math.exp(-lh) * (lh ** i)) / math.factorial(i)) * ((math.exp(-la) * (la ** j)) / math.factorial(j))
                     mat /= np.sum(mat)
 
-                    p1, px, p2 = float(np.sum(np.tril(mat, -1))), float(np.sum(np.diag(mat))), float(np.sum(np.triu(mat, 1)))
+                    p1 = float(np.sum(np.tril(mat, -1)))
+                    px = float(np.sum(np.diag(mat)))
+                    p2 = float(np.sum(np.triu(mat, 1)))
                     p_under = sum(mat[i, j] for i in range(6) for j in range(6) if i + j <= 2)
                     p_over = 1.0 - p_under
                     p_gg = sum(mat[i, j] for i in range(1, 6) for j in range(1, 6))
@@ -113,9 +116,9 @@ def fetch_all_matches(selected_names, start_d, end_d):
                         "Gol (Entrambe Segnano)": p_gg,
                         "NoGol": p_ng
                     }
-                    if p1 >= 0.52:
+                    if p1 >= 0.50:
                         mercati["Doppia Chance 1X"] = (p1 + px) * 0.85
-                    if p2 >= 0.52:
+                    if p2 >= 0.50:
                         mercati["Doppia Chance X2"] = (px + p2) * 0.85
 
                     best_key = max(mercati, key=mercati.get)
