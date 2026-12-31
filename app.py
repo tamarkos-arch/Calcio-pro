@@ -25,18 +25,6 @@ def gst(sl):
     except Exception: pass
     return s
 
-@st.cache_data(ttl=1800)
-def gsc(sl, tid):
-    nm = []
-    try:
-        r = requests.get(f"{ST}/{sl}/teams/{tid}/roster", headers=HD, timeout=6)
-        for it in (r.json().get("athletes", []) if r.status_code == 200 else []):
-            for a in (it.get("items", [it]) if isinstance(it, dict) else []):
-                pos, n, j = str(a.get("position", {})).lower(), a.get("displayName"), int(f"0{a.get('jersey') or 99}"[-2:])
-                if n and any(k in pos for k in ("forward", "striker", "'f'", "attack")) and (j < 35 or j >= 90): nm.append(n)
-    except Exception: pass
-    return list(dict.fromkeys(nm))[:1]
-
 @st.cache_data(ttl=60)
 def ftc(sel, sd, ed):
     out, dl = [], [(sd + timedelta(days=i)).strftime("%Y%m%d") for i in range((ed - sd).days + 1)]
@@ -59,16 +47,22 @@ def ftc(sel, sd, ed):
                     p1, px, p2 = float(np.sum(np.tril(mt, -1))), float(np.sum(np.diag(mt))), float(np.sum(np.triu(mt, 1)))
                     pu = sum(mt[i, j] for i in range(8) for j in range(8) if i + j <= 2)
                     pg = sum(mt[i, j] for i in range(1, 8) for j in range(1, 8))
-                    rl = {"1": p1, "X": px, "2": p2, "Over 2.5": 1.0 - pu, "Under 2.5": pu, "Gol": pg, "NoGol": 1.0 - pg}
-                    sm = dict(rl)
-                    if p1 >= 0.52: rl["1X"], sm["1X"] = p1 + px, (p1 + px) * 0.85
-                    if p2 >= 0.52: rl["X2"], sm["X2"] = px + p2, (px + p2) * 0.85
+                    rl = {"1": p1, "X": px, "2": p2, "1X": p1 + px, "X2": px + p2, "Over 2.5": 1.0 - pu, "Under 2.5": pu, "Gol": pg, "NoGol": 1.0 - pg}
+                    sm = {k: v for k, v in rl.items() if k not in ("1X", "X2")}
+                    if p1 >= 0.52: sm["1X"] = (p1 + px) * 0.85
+                    if p2 >= 0.52: sm["X2"] = (px + p2) * 0.85
                     od = sorted(sm.items(), key=lambda x: x[1], reverse=True)
                     bk = od[0][0]; rp = rl[bk]
                     sb = next((k for k, _ in od[1:] if k not in OP.get(bk, set())), od[1][0])
                     es = sorted([(f"{i}-{j}", float(mt[i, j])) for i in range(6) for j in range(6)], key=lambda x: x[1], reverse=True)
                     dt = datetime.strptime(ev["date"][:16], "%Y-%m-%dT%H:%M").strftime("%d/%m %H:%M")
-                    out.append({"L": ln, "S": sl, "D": dt, "P": f"{hn} - {an}", "C": hn, "T": an, "hi": ch["team"]["id"], "ai": ca["team"]["id"], "lh": lh, "la": la, "px": px, "st": st_, "lv": lv, "sh": sh, "sa": sa, "ok": vr(bk, sh, sa) if st_ == "post" else None, "bk": bk, "bp": rp, "sb": sb, "sp": rl[sb], "q": round(1 / max(0.05, rp), 2), "es": es[:3], "rl": rl})
+                    bm = ""
+                    for c_ in (ch, ca):
+                        for ld in c_.get("leaders", []):
+                            if "goal" in ld.get("name", "").lower() and ld.get("leaders"):
+                                nm = ld["leaders"][0].get("athlete", {}).get("displayName", "")
+                                if nm and (c_ == ch) == (lh >= la): bm = nm
+                    out.append({"L": ln, "D": dt, "P": f"{hn} - {an}", "C": hn, "T": an, "bm": bm, "lh": lh, "la": la, "px": px, "st": st_, "lv": lv, "sh": sh, "sa": sa, "ok": vr(bk, sh, sa) if st_ == "post" else None, "bk": bk, "bp": rp, "sb": sb, "sp": rl[sb], "q": round(1 / max(0.05, rp), 2), "es": es[:3], "rl": rl})
             except Exception: continue
     return out
 
@@ -116,11 +110,11 @@ with t3:
         for ix, si in enumerate(sorted(pts, key=lambda k: k["bp"], reverse=True)[:5]): st.write(f"- **{si['P']}** → **FISSA**: **{si['bk']}** ({si['bp']:.1%})" if ix < 2 else f"- **{si['P']}** → **DOPPIA**: **{si['bk']}** ({si['bp']:.1%}) + **{si['sb']}** ({si['sp']:.1%})")
 with t4:
     lm = []
-    for m in sorted([p for p in pts if p["st"] != "post"] or pts, key=lambda x: max(x["lh"], x["la"]), reverse=True)[:12]:
-        gl = gsc(m["S"], m["hi"]) if m["lh"] >= m["la"] else gsc(m["S"], m["ai"])
+    for m in sorted([p for p in pts if p["st"] != "post" and p["bm"]] or [p for p in pts if p["bm"]], key=lambda x: max(x["lh"], x["la"]), reverse=True)[:6]:
         sq, xg = (m["C"], m["lh"]) if m["lh"] >= m["la"] else (m["T"], m["la"])
-        for nm in gl: pg = min(0.65, max(0.18, xg * 0.28)); lm.append({"Giocatore": nm, "Squadra": sq, "Lega": m["L"], "Partita": m["P"], "Prob %": f"{pg:.1%}", "Quota": round(1 / pg, 2), "_s": pg})
-    st.dataframe(pd.DataFrame(sorted(lm, key=lambda x: x["_s"], reverse=True)[:6]).drop(columns=["_s"], errors="ignore"), use_container_width=True, hide_index=True)
+        pg = min(0.65, max(0.18, xg * 0.28))
+        lm.append({"Giocatore": m["bm"], "Squadra": sq, "Lega": m["L"], "Partita": m["P"], "Prob %": f"{pg:.1%}", "Quota": round(1 / pg, 2)})
+    st.dataframe(pd.DataFrame(lm), use_container_width=True, hide_index=True)
 with t5:
     cn = [p for p in pts if p["st"] == "post"]
     if not cn: st.info("Nessuna partita conclusa.")
@@ -128,7 +122,7 @@ with t5:
         st.metric("Azzeccate", f"{sum(1 for p in cn if p['ok'])}/{len(cn)}", f"{(sum(1 for p in cn if p['ok'])/len(cn)):.1%}")
         rp = [{"Tipo": "Consigliata", "Presi": f"{sum(1 for p in cn if p['ok'])}/{len(cn)}", "Resa": f"{(sum(1 for p in cn if p['ok'])/len(cn)):.1%}"}]
         for n, ks in [("1X2", ["1","X","2"]), ("Doppia", ["1X","X2"]), ("O/U 2.5", ["Over 2.5","Under 2.5"]), ("Gol/NoGol", ["Gol","NoGol"])]:
-            ok = sum(1 for p in cn if vr(max(ks, key=lambda k: p["rl"][k]), p["sh"], p["sa"]))
+            ok = sum(1 for p in cn if vr(max(ks, key=lambda k: p["rl"].get(k, 0)), p["sh"], p["sa"]))
             rp.append({"Tipo": n, "Presi": f"{ok}/{len(cn)}", "Resa": f"{(ok/len(cn)):.1%}"})
         ok_e = sum(1 for p in cn if f"{p['sh']}-{p['sa']}" in [r[0] for r in p["es"]])
         rp.append({"Tipo": "Esatti Top 3", "Presi": f"{ok_e}/{len(cn)}", "Resa": f"{(ok_e/len(cn)):.1%}"})
