@@ -360,4 +360,3 @@ with t5:
             st.markdown("#### 📊 Percentuale di Successo (%)")
             st.bar_chart(df_resa.set_index("Tipo")["Resa %"], color="#2e7d32")
 
-
