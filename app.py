@@ -12,46 +12,12 @@ topn = lambda seq, n: list(islice(seq, n))
 primo = lambda seq: next(iter(seq))
 ver = lambda m, h, a: (h > a) if m == "1" else (h == a) if m == "X" else (a > h) if m == "2" else (h >= a) if m == "1X" else (a >= h) if m == "X2" else (h + a >= 3) if m == "Over 2.5" else (h + a <= 2) if m == "Under 2.5" else (h > 0 and a > 0) if m == "Gol" else (h == 0 or a == 0)
 @st.cache_data(ttl=1800)
-def get_st(slug):
-s = dict(); r = requests.get(f"{API}/{slug}/standings", headers=HDR, timeout=8)
-children = r.json().get("children", list()) if r.status_code == 200 else list()
-[s.update({e.get("team").get("displayName"): {"gf": {x.get("name"): x.get("value", 0) for x in e.get("stats", list())}.get("pointsFor", 1.45)/max(1, {x.get("name"): x.get("value", 0) for x in e.get("stats", list())}.get("gamesPlayed", 1)), "ga": {x.get("name"): x.get("value", 0) for x in e.get("stats", list())}.get("pointsAgainst", 1.35)/max(1, {x.get("name"): x.get("value", 0) for x in e.get("stats", list())}.get("gamesPlayed", 1))}}) for c in children for e in c.get("standings", dict()).get("entries", list())]
-return s
+def get_st(slug): s = dict(); r = requests.get(f"{API}/{slug}/standings", headers=HDR, timeout=8); children = r.json().get("children", list()) if r.status_code == 200 else list(); [s.update({e.get("team").get("displayName"): {"gf": {x.get("name"): x.get("value", 0) for x in e.get("stats", list())}.get("pointsFor", 1.45)/max(1, {x.get("name"): x.get("value", 0) for x in e.get("stats", list())}.get("gamesPlayed", 1)), "ga": {x.get("name"): x.get("value", 0) for x in e.get("stats", list())}.get("pointsAgainst", 1.35)/max(1, {x.get("name"): x.get("value", 0) for x in e.get("stats", list())}.get("gamesPlayed", 1))}}) for c in children for e in c.get("standings", dict()).get("entries", list())]; return s
 @st.cache_data(ttl=1800)
-def get_sc(slug, tid):
-r = requests.get(f"{SITE}/{slug}/teams/{tid}/roster", headers=HDR, timeout=6)
-data = r.json().get("athletes", list()) if r.status_code == 200 else list()
-nm = [a.get("displayName") for it in data for a in (it.get("items", (it,)) if isinstance(it, dict) else list()) if a.get("displayName") and any(k in str(a.get("position", dict())).lower() for k in ("forward", "striker", "'f'", "attack")) and (int("".join(topn(str(a.get("jersey") or "99"), 2))) < 35 or int("".join(topn(str(a.get("jersey") or "99"), 2))) >= 90)]
-return topn(dict.fromkeys(nm), 2)
-def elabora(ln, slug, ev, stg):
-comp = primo(ev.get("competitions")); c0, c1 = tuple(comp.get("competitors"))
-ch, ca = (c0, c1) if c0.get("homeAway") == "home" else (c1, c0)
-hn, an = ch.get("team").get("displayName"), ca.get("team").get("displayName")
-stt = ev.get("status", dict()).get("type", dict()); st_ = stt.get("state", "pre")
-sh, sa = int(ch.get("score") or 0), int(ca.get("score") or 0)
-lv = f"🔴 LIVE ({stt.get('shortDetail','')}) {sh}-{sa}" if st_ == "in" else (f"🏁 FINALE {sh}-{sa}" if st_ == "post" else "⏳ Programmata")
-hs, as_ = stg.get(hn, {"gf": 1.45, "ga": 1.30}), stg.get(an, {"gf": 1.30, "ga": 1.40})
-lh, la = max(0.45, min(4.0, (hs.get("gf") * 1.18 + as_.get("ga")) / 2)), max(0.40, min(3.8, (as_.get("gf") * 1.04 + hs.get("ga")) / 2))
-mat = np.array(tuple(tuple(((math.exp(-lh)(lh**i))/math.factorial(i))((math.exp(-la)*(la**j))/math.factorial(j)) for j in range(8)) for i in range(8)))
-mat /= np.sum(mat)
-p1, px, p2 = float(np.sum(np.tril(mat, -1))), float(np.sum(np.diag(mat))), float(np.sum(np.triu(mat, 1)))
-pu = sum(mat[i, j] for i in range(8) for j in range(8) if i + j <= 2)
-pgg = sum(mat[i, j] for i in range(1, 8) for j in range(1, 8))
-rl = {"1": p1, "X": px, "2": p2, "Over 2.5": 1.0 - pu, "Under 2.5": pu, "Gol": pgg, "NoGol": 1.0 - pgg}
-sc = dict(rl)
-sc.update({"1X": (p1 + px) * 0.85} if p1 >= 0.52 else dict()); rl.update({"1X": p1 + px} if p1 >= 0.52 else dict())
-sc.update({"X2": (px + p2) * 0.85} if p2 >= 0.52 else dict()); rl.update({"X2": px + p2} if p2 >= 0.52 else dict())
-ordi = sorted(sc.items(), key=lambda item: tuple(item), reverse=True)
-bk = primo(primo(ordi)); rp = rl.get(bk)
-sbk = next((k for k, _ in islice(ordi, 1, None) if k not in OPP.get(bk, set())), primo(tuple(ordi)))
-es = sorted(tuple((f"{i}-{j}", float(mat[i, j])) for i in range(6) for j in range(6)), key=lambda item: tuple(item), reverse=True)
-dt_str = datetime.strptime("".join(topn(ev.get("date"), 16)), "%Y-%m-%dT%H:%M").strftime("%d/%m %H:%M")
-return {"Lega": ln, "Slug": slug, "Data": dt_str, "Partita": f"{hn} - {an}", "Casa": hn, "Trasferta": an, "h_id": ch.get("team").get("id"), "a_id": ca.get("team").get("id"), "lh": lh, "la": la, "px": px, "st": st_, "lv": lv, "sh": sh, "sa": sa, "ok": ver(bk, sh, sa) if st_ == "post" else None, "bk": bk, "bp": rp, "sbk": sbk, "sp": rl.get(sbk), "q": round(1 / max(0.05, rp), 2), "es": topn(es, 3), "rl": rl}
+def get_sc(slug, tid): r = requests.get(f"{SITE}/{slug}/teams/{tid}/roster", headers=HDR, timeout=6); data = r.json().get("athletes", list()) if r.status_code == 200 else list(); nm = [a.get("displayName") for it in data for a in (it.get("items", (it,)) if isinstance(it, dict) else list()) if a.get("displayName") and any(k in str(a.get("position", dict())).lower() for k in ("forward", "striker", "'f'", "attack")) and (int("".join(topn(str(a.get("jersey") or "99"), 2))) < 35 or int("".join(topn(str(a.get("jersey") or "99"), 2))) >= 90)]; return topn(dict.fromkeys(nm), 2)
+def elabora(ln, slug, ev, stg): comp = primo(ev.get("competitions")); c0, c1 = tuple(comp.get("competitors")); ch, ca = (c0, c1) if c0.get("homeAway") == "home" else (c1, c0); hn, an = ch.get("team").get("displayName"), ca.get("team").get("displayName"); stt = ev.get("status", dict()).get("type", dict()); st_ = stt.get("state", "pre"); sh, sa = int(ch.get("score") or 0), int(ca.get("score") or 0); lv = f"🔴 LIVE ({stt.get('shortDetail','')}) {sh}-{sa}" if st_ == "in" else (f"🏁 FINALE {sh}-{sa}" if st_ == "post" else "⏳ Programmata"); hs, as_ = stg.get(hn, {"gf": 1.45, "ga": 1.30}), stg.get(an, {"gf": 1.30, "ga": 1.40}); lh, la = max(0.45, min(4.0, (hs.get("gf") * 1.18 + as_.get("ga")) / 2)), max(0.40, min(3.8, (as_.get("gf") * 1.04 + hs.get("ga")) / 2)); mat = np.array(tuple(tuple(((math.exp(-lh)(lh**i))/math.factorial(i))((math.exp(-la)*(la**j))/math.factorial(j)) for j in range(8)) for i in range(8))); mat /= np.sum(mat); p1, px, p2 = float(np.sum(np.tril(mat, -1))), float(np.sum(np.diag(mat))), float(np.sum(np.triu(mat, 1))); pu = sum(mat[i, j] for i in range(8) for j in range(8) if i + j <= 2); pgg = sum(mat[i, j] for i in range(1, 8) for j in range(1, 8)); rl = {"1": p1, "X": px, "2": p2, "Over 2.5": 1.0 - pu, "Under 2.5": pu, "Gol": pgg, "NoGol": 1.0 - pgg}; sc = dict(rl); sc.update({"1X": (p1 + px) * 0.85} if p1 >= 0.52 else dict()); rl.update({"1X": p1 + px} if p1 >= 0.52 else dict()); sc.update({"X2": (px + p2) * 0.85} if p2 >= 0.52 else dict()); rl.update({"X2": px + p2} if p2 >= 0.52 else dict()); ordi = sorted(sc.items(), key=lambda item: tuple(item), reverse=True); bk = primo(primo(ordi)); rp = rl.get(bk); sbk = next((k for k, _ in islice(ordi, 1, None) if k not in OPP.get(bk, set())), primo(tuple(ordi))); es = sorted(tuple((f"{i}-{j}", float(mat[i, j])) for i in range(6) for j in range(6)), key=lambda item: tuple(item), reverse=True); dt_str = datetime.strptime("".join(topn(ev.get("date"), 16)), "%Y-%m-%dT%H:%M").strftime("%d/%m %H:%M"); return {"Lega": ln, "Slug": slug, "Data": dt_str, "Partita": f"{hn} - {an}", "Casa": hn, "Trasferta": an, "h_id": ch.get("team").get("id"), "a_id": ca.get("team").get("id"), "lh": lh, "la": la, "px": px, "st": st_, "lv": lv, "sh": sh, "sa": sa, "ok": ver(bk, sh, sa) if st_ == "post" else None, "bk": bk, "bp": rp, "sbk": sbk, "sp": rl.get(sbk), "q": round(1 / max(0.05, rp), 2), "es": topn(es, 3), "rl": rl}
 @st.cache_data(ttl=60)
-def fetch(sel, sd, ed):
-out = list(); dl = [(sd + timedelta(days=i)).strftime("%Y%m%d") for i in range((ed - sd).days + 1)]
-[out.append(elabora(ln, LEGHE.get(ln), ev, stg)) for ln in sel for stg in (get_st(LEGHE.get(ln)),) for ds in dl for r in (requests.get(f"{SITE}/{LEGHE.get(ln)}/scoreboard?dates={ds}", headers=HDR, timeout=8),) if r.status_code == 200 for ev in r.json().get("events", list())]
-return [x for x in out if x]
+def fetch(sel, sd, ed): out = list(); dl = [(sd + timedelta(days=i)).strftime("%Y%m%d") for i in range((ed - sd).days + 1)]; [out.append(elabora(ln, LEGHE.get(ln), ev, stg)) for ln in sel for stg in (get_st(LEGHE.get(ln)),) for ds in dl for r in (requests.get(f"{SITE}/{LEGHE.get(ln)}/scoreboard?dates={ds}", headers=HDR, timeout=8),) if r.status_code == 200 for ev in r.json().get("events", list())]; return [x for x in out if x]
 st.title("⚽ Pronostici & Sistemi Automatici")
 sb = st.sidebar; tut = sb.checkbox("Tutte le Competizioni", value=True)
 sel = list(LEGHE.keys()) if tut else sb.multiselect("Leghe/Coppe", list(LEGHE.keys()), default=("Serie A", "Premier League"))
@@ -64,11 +30,7 @@ pts = st.session_state.get("dp", list())
 st.warning("Nessuna partita trovata.") if not pts else None
 st.stop() if not pts else None
 t1, t2, t3, t4, t5 = st.tabs(("📋 Giocate & Live", "🔥 Multipla & Doppie", "🎯 Sistemi", "👟 Marcatori", "📊 Resa"))
-def card(p):
-c1, c2 = st.container(border=True).columns((3, 2))
-bg = " • ✅ PRESA" if p.get("ok") is True else (" • ❌ PERSA" if p.get("ok") is False else "")
-c1.markdown(f"{p.get('Partita')}{bg}\n\n{p.get('Lega')} • {p.get('Data')} • {p.get('lv')}")
-c2.markdown(f"{p.get('bk')}\n\nProb: {p.get('bp'):.1%} - Quota: @{p.get('q')}")
+def card(p): c1, c2 = st.container(border=True).columns((3, 2)); bg = " • ✅ PRESA" if p.get("ok") is True else (" • ❌ PERSA" if p.get("ok") is False else ""); c1.markdown(f"{p.get('Partita')}{bg}\n\n{p.get('Lega')} • {p.get('Data')} • {p.get('lv']}"); c2.markdown(f"{p.get('bk')}\n\nProb: {p.get('bp'):.1%} - Quota: @{p.get('q')}")
 [card(p) for p in pts]
 tm = topn(sorted((p for p in pts if p.get("st") != "post"), key=lambda x: x.get("bp"), reverse=True) or sorted(pts, key=lambda x: x.get("bp"), reverse=True), 5)
 qt = math.prod(m.get("q") for m in tm); pt = math.prod(m.get("bp") for m in tm)
