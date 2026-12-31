@@ -37,8 +37,9 @@ def gxi(sl, eid):
     return xi
 
 @st.cache_data(ttl=60)
-def ftc(sel, sd, ed):
+def ftc(sel, sd, ed, qmin):
     out, dl = [], [(sd + timedelta(days=i)).strftime("%Y%m%d") for i in range((ed - sd).days + 1)]
+    pmax = 1.0 / max(1.05, qmin)
     for ln in sel:
         sl, stg = LG[ln], gst(LG[ln])
         for ds in dl:
@@ -68,12 +69,10 @@ def ftc(sel, sd, ed):
                     pu = sum(mt[i, j] for i in range(8) for j in range(8) if i + j <= 2)
                     pg = sum(mt[i, j] for i in range(1, 8) for j in range(1, 8))
                     rl = {"1": p1, "X": px, "2": p2, "1X": p1+px, "X2": px+p2, "Over 2.5": 1-pu, "Under 2.5": pu, "Gol": pg, "NoGol": 1-pg}
-                    sm = {k: v for k, v in rl.items() if k not in ("1X", "X2")}
-                    if p1 >= 0.52: sm["1X"] = (p1+px)*0.85
-                    if p2 >= 0.52: sm["X2"] = (px+p2)*0.85
-                    od = sorted(sm.items(), key=lambda x: x[1], reverse=True)
+                    vl = {k: v for k, v in rl.items() if v <= pmax} or rl
+                    od = sorted(vl.items(), key=lambda x: x[1], reverse=True)
                     bk = od[0][0]; rp = rl[bk]
-                    sb = next((k for k, _ in od[1:] if k not in OP.get(bk, set())), od[1][0])
+                    sb = next((k for k, _ in od[1:] if k not in OP.get(bk, set())), od[min(1, len(od)-1)][0])
                     es = sorted([(f"{i}-{j}", float(mt[i, j])) for i in range(6) for j in range(6)], key=lambda x: x[1], reverse=True)[:3]
                     dt = datetime.strptime(ev["date"][:16], "%Y-%m-%dT%H:%M").strftime("%d/%m %H:%M")
                     fv = hn if lh >= la else an
@@ -86,13 +85,16 @@ st.title("⚽ Pronostici & Sistemi Automatici")
 with st.sidebar:
     tut = st.checkbox("Tutte", value=True)
     sel = list(LG.keys()) if tut else st.multiselect("Leghe", list(LG.keys()), default=["Serie A", "Premier League"])
+    qmin = st.slider("Quota Minima Giocata", 1.25, 2.20, 1.45, 0.05)
     og = datetime.now().date()
     dr = st.date_input("Date", value=(og - timedelta(days=1), og + timedelta(days=4)), max_value=og + timedelta(days=30))
     av = st.button("Aggiorna", type="primary", use_container_width=True)
 
 ds, de = dr if isinstance(dr, tuple) and len(dr) == 2 else (og, og)
-if "dp" not in st.session_state or av:
-    with st.spinner("Aggiorno..."): st.session_state["dp"] = ftc(sel, ds, de)
+if "dp" not in st.session_state or av or st.session_state.get("qm") != qmin:
+    with st.spinner("Aggiorno..."):
+        st.session_state["dp"] = ftc(sel, ds, de, qmin)
+        st.session_state["qm"] = qmin
 pts = st.session_state.get("dp", [])
 if not pts: st.warning("Nessuna partita trovata."); st.stop()
 
@@ -105,12 +107,12 @@ with t1:
             c1.markdown(f"**{p['P']}**{bg}{NL}{NL}{p['L']} • {p['D']} • {p['lv']}")
             c2.markdown(f"**{p['bk']}**{NL}{NL}Prob: **{p['bp']:.1%}** - Quota: **@{p['q']}**")
 with t2:
-    tm = (sorted([p for p in pts if p["st"] != "post"], key=lambda x: x["bp"], reverse=True) or sorted(pts, key=lambda x: x["bp"], reverse=True))[:5]
+    tm = (sorted([p for p in pts if p["st"] != "post" and p["q"] >= qmin], key=lambda x: x["bp"], reverse=True) or sorted(pts, key=lambda x: x["bp"], reverse=True))[:5]
     for m in tm: st.write(f"- **{m['P']}** ({m['L']}) → **{m['bk']}** ({m['bp']:.1%} @ {m['q']})")
-    st.success(f"Multipla: **{math.prod(m['bp'] for m in tm):.1%}** - Quota: **@{math.prod(m['q'] for m in tm):.2f}**")
+    st.success(f"Multipla ({len(tm)} eventi): **{math.prod(m['bp'] for m in tm):.1%}** - Quota Totale: **@{math.prod(m['q'] for m in tm):.2f}**")
     ls = st.selectbox("Lega", sorted(set(p["L"] for p in pts)))
-    for m in sorted([p for p in pts if p["L"] == ls], key=lambda x: x["bp"], reverse=True)[:4]: st.write(f"- **{m['P']}** → **{m['bk']}** ({m['bp']:.1%} @ {m['q']})")
-    tp4 = sorted([p for p in pts if p["st"] != "post"], key=lambda x: x["bp"], reverse=True)[:4]
+    for m in sorted([p for p in pts if p["L"] == ls and p["q"] >= qmin], key=lambda x: x["bp"], reverse=True)[:4]: st.write(f"- **{m['P']}** → **{m['bk']}** ({m['bp']:.1%} @ {m['q']})")
+    tp4 = sorted([p for p in pts if p["st"] != "post" and p["q"] >= qmin], key=lambda x: x["bp"], reverse=True)[:4]
     for a, b in [(tp4[i], tp4[j]) for i in range(len(tp4)) for j in range(i+1, len(tp4))][:3]: st.info(f"**Doppia:** {a['P']} (**{a['bk']}**) + {b['P']} (**{b['bk']}**) → **{(a['bp']*b['bp']):.1%}** - **@{round(a['q']*b['q'], 2)}**")
 with t3:
     ca, cb, cc = st.columns(3)
@@ -122,7 +124,7 @@ with t3:
         for re in sorted(pts, key=lambda k: k["es"][0][1], reverse=True)[:3]: st.write(f"- **{re['P']}**: " + " • ".join(f"**{r[0]}** ({r[1]:.1%})" for r in re["es"]))
     with cc:
         st.markdown("### 🧩 Integrale")
-        for ix, si in enumerate(sorted(pts, key=lambda k: k["bp"], reverse=True)[:5]): st.write(f"- **{si['P']}** → **FISSA**: **{si['bk']}** ({si['bp']:.1%})" if ix < 2 else f"- **{si['P']}** → **DOPPIA**: **{si['bk']}** ({si['bp']:.1%}) + **{si['sb']}** ({si['sp']:.1%})")
+        for ix, si in enumerate(sorted([p for p in pts if p["q"] >= qmin] or pts, key=lambda k: k["bp"], reverse=True)[:5]): st.write(f"- **{si['P']}** → **FISSA**: **{si['bk']}** ({si['bp']:.1%})" if ix < 2 else f"- **{si['P']}** → **DOPPIA**: **{si['bk']}** ({si['bp']:.1%}) + **{si['sb']}** ({si['sp']:.1%})")
 with t4:
     lm = [{"Giocatore": m["bm"], "Squadra": m["C"] if m["lh"] >= m["la"] else m["T"], "Lega": m["L"], "Partita": m["P"], "Prob %": f"{min(0.65, max(0.18, max(m['lh'], m['la'])*0.28)):.1%}", "Quota": round(1/min(0.65, max(0.18, max(m['lh'], m['la'])*0.28)), 2)} for m in sorted([p for p in pts if p["st"] != "post" and p["bm"]] or [p for p in pts if p["bm"]], key=lambda x: max(x["lh"], x["la"]), reverse=True)[:6]]
     st.dataframe(pd.DataFrame(lm), use_container_width=True, hide_index=True)
