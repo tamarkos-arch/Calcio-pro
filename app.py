@@ -2,7 +2,54 @@ import streamlit as st, pandas as pd, numpy as np, requests, math
 from datetime import datetime, timedelta
 
 st.set_page_config(page_title="Pronostici Pro AI", page_icon="⚽", layout="wide")
-LG = {"Serie A": "ita.1", "Serie B": "ita.2", "Premier League": "eng.1", "La Liga": "esp.1", "Bundesliga": "ger.1", "Ligue 1": "fra.1", "Eredivisie": "ned.1", "Champions League": "uefa.champions", "Europa League": "uefa.europa", "Conference League": "uefa.europa.conf"}
+
+LG = {
+    # Coppe Europee
+    "Champions League": "uefa.champions",
+    "Europa League": "uefa.europa",
+    "Conference League": "uefa.europa.conf",
+    # Italia
+    "Serie A (Italia)": "ita.1",
+    "Serie B (Italia)": "ita.2",
+    # Inghilterra
+    "Premier League (Inghilterra)": "eng.1",
+    "EFL Championship (Inghilterra)": "eng.2",
+    "EFL League One (Inghilterra)": "eng.3",
+    # Spagna
+    "La Liga (Spagna)": "esp.1",
+    "LaLiga Hypermotion (Spagna)": "esp.2",
+    # Germania
+    "Bundesliga (Germania)": "ger.1",
+    "2. Bundesliga (Germania)": "ger.2",
+    # Francia
+    "Ligue 1 (Francia)": "fra.1",
+    "Ligue 2 (Francia)": "fra.2",
+    # Olanda
+    "Eredivisie (Olanda)": "ned.1",
+    "Eerste Divisie (Olanda)": "ned.2",
+    # Portogallo
+    "Primeira Liga (Portogallo)": "por.1",
+    "Liga Portugal 2 (Portogallo)": "por.2",
+    # Belgio
+    "Belgian Pro League (Belgio)": "bel.1",
+    "Challenger Pro League (Belgio)": "bel.2",
+    # Scozia
+    "Scottish Premiership (Scozia)": "sco.1",
+    "Scottish Championship (Scozia)": "sco.2",
+    # Turchia
+    "Süper Lig (Turchia)": "tur.1",
+    "TFF 1. Lig (Turchia)": "tur.2",
+    # Grecia
+    "Super League 1 (Grecia)": "gre.1",
+    "Super League 2 (Grecia)": "gre.2",
+    # Austria
+    "Bundesliga (Austria)": "aut.1",
+    "2. Liga (Austria)": "aut.2",
+    # Svizzera
+    "Super League (Svizzera)": "sui.1",
+    "Challenge League (Svizzera)": "sui.2"
+}
+
 HD = {"User-Agent": "Mozilla/5.0"}
 P, NL = chr(46), chr(10)
 B = f"https://site{P}api{P}espn{P}com/apis"
@@ -83,20 +130,29 @@ def ftc(sel, sd, ed, qmin):
 
 st.title("⚽ Pronostici & Sistemi Automatici")
 with st.sidebar:
-    tut = st.checkbox("Tutte", value=True)
-    sel = list(LG.keys()) if tut else st.multiselect("Leghe", list(LG.keys()), default=["Serie A", "Premier League"])
+    tut = st.checkbox("Tutte le leghe (Serie A + B + Coppe)", value=False)
+    solo_b = st.checkbox("Solo Serie B Europee", value=True)
+    if tut:
+        sel = list(LG.keys())
+    elif solo_b:
+        sel = [k for k, v in LG.items() if v.endswith((".2", ".3"))]
+    else:
+        sel = st.multiselect("Seleziona Leghe", list(LG.keys()), default=["Serie A (Italia)", "Serie B (Italia)", "Premier League (Inghilterra)", "EFL Championship (Inghilterra)"])
+    
     qmin = st.slider("Quota Minima Giocata", 1.25, 2.20, 1.45, 0.05)
     og = datetime.now().date()
     dr = st.date_input("Date", value=(og - timedelta(days=1), og + timedelta(days=4)), max_value=og + timedelta(days=30))
     av = st.button("Aggiorna", type="primary", use_container_width=True)
 
 ds, de = dr if isinstance(dr, tuple) and len(dr) == 2 else (og, og)
-if "dp" not in st.session_state or av or st.session_state.get("qm") != qmin:
-    with st.spinner("Aggiorno..."):
+if "dp" not in st.session_state or av or st.session_state.get("qm") != qmin or st.session_state.get("sl_cache") != sel:
+    with st.spinner("Scarico partite e calcolo probabilità..."):
         st.session_state["dp"] = ftc(sel, ds, de, qmin)
         st.session_state["qm"] = qmin
+        st.session_state["sl_cache"] = sel
+
 pts = st.session_state.get("dp", [])
-if not pts: st.warning("Nessuna partita trovata."); st.stop()
+if not pts: st.warning("Nessuna partita trovata per le date/leghe selezionate."); st.stop()
 
 t1, t2, t3, t4, t5 = st.tabs(["📋 Giocate", "🔥 Multipla", "🎯 Sistemi", "👟 Marcatori", "📊 Resa"])
 with t1:
@@ -110,7 +166,7 @@ with t2:
     tm = (sorted([p for p in pts if p["st"] != "post" and p["q"] >= qmin], key=lambda x: x["bp"], reverse=True) or sorted(pts, key=lambda x: x["bp"], reverse=True))[:5]
     for m in tm: st.write(f"- **{m['P']}** ({m['L']}) → **{m['bk']}** ({m['bp']:.1%} @ {m['q']})")
     st.success(f"Multipla ({len(tm)} eventi): **{math.prod(m['bp'] for m in tm):.1%}** - Quota Totale: **@{math.prod(m['q'] for m in tm):.2f}**")
-    ls = st.selectbox("Lega", sorted(set(p["L"] for p in pts)))
+    ls = st.selectbox("Filtra per Lega", sorted(set(p["L"] for p in pts)))
     for m in sorted([p for p in pts if p["L"] == ls and p["q"] >= qmin], key=lambda x: x["bp"], reverse=True)[:4]: st.write(f"- **{m['P']}** → **{m['bk']}** ({m['bp']:.1%} @ {m['q']})")
     tp4 = sorted([p for p in pts if p["st"] != "post" and p["q"] >= qmin], key=lambda x: x["bp"], reverse=True)[:4]
     for a, b in [(tp4[i], tp4[j]) for i in range(len(tp4)) for j in range(i+1, len(tp4))][:3]: st.info(f"**Doppia:** {a['P']} (**{a['bk']}**) + {b['P']} (**{b['bk']}**) → **{(a['bp']*b['bp']):.1%}** - **@{round(a['q']*b['q'], 2)}**")
