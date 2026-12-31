@@ -21,6 +21,34 @@ HOST = f"site{P}api{P}espn{P}com"
 BASE_SITE = f"https://{HOST}/apis/site/v2/sports/soccer"
 BASE_API = f"https://{HOST}/apis/v2/sports/soccer"
 
+OPPOSTI = {
+    "Segno 1 (Casa)": {"Segno 2 (Trasferta)", "Doppia Chance X2"},
+    "Segno 2 (Trasferta)": {"Segno 1 (Casa)", "Doppia Chance 1X"},
+    "Segno X (Pareggio)": {"Segno 1 (Casa)", "Segno 2 (Trasferta)"},
+    "Over 2.5 Gol": {"Under 2.5 Gol"}, "Under 2.5 Gol": {"Over 2.5 Gol"},
+    "Gol (Entrambe Segnano)": {"NoGol"}, "NoGol": {"Gol (Entrambe Segnano)"},
+    "Doppia Chance 1X": {"Segno 2 (Trasferta)"}, "Doppia Chance X2": {"Segno 1 (Casa)"}
+}
+
+def verifica_esito(m, gh, ga):
+    t = gh + ga
+    if m == "Segno 1 (Casa)": return gh > ga
+    if m == "Segno X (Pareggio)": return gh == ga
+    if m == "Segno 2 (Trasferta)": return ga > gh
+    if m == "Doppia Chance 1X": return gh >= ga
+    if m == "Doppia Chance X2": return ga >= gh
+    if m == "Over 2.5 Gol": return t >= 3
+    if m == "Under 2.5 Gol": return t <= 2
+    if m == "Gol (Entrambe Segnano)": return gh > 0 and ga > 0
+    if m == "NoGol": return gh == 0 or ga == 0
+    return False
+
+def cat_m(m):
+    if "Segno" in m: return "Esito Finale 1X2"
+    if "Doppia Chance" in m: return "Doppia Chance"
+    if "2.5" in m: return "Under / Over 2.5"
+    return "Gol / NoGol"
+
 @st.cache_data(ttl=1800)
 def get_standings(slug):
     stats = {}
@@ -31,7 +59,7 @@ def get_standings(slug):
                 for e in c.get("standings", {}).get("entries", list()):
                     sm = {s["name"]: s.get("value", 0) for s in e.get("stats", list())}
                     gp = max(1, sm.get("gamesPlayed", 1))
-                    stats[e["team"]["displayName"]] = {"gf": sm.get("pointsFor", gp * 1.3) / gp, "ga": sm.get("pointsAgainst", gp * 1.2) / gp}
+                    stats[e["team"]["displayName"]] = {"gf": sm.get("pointsFor", gp * 1.45) / gp, "ga": sm.get("pointsAgainst", gp * 1.35) / gp}
     except Exception:
         pass
     return stats
@@ -58,9 +86,7 @@ def get_scorers(slug, team_id):
                             names.append(nm)
     except Exception:
         pass
-    return list(dict.fromkeys(names))[:2]
-
-@st.cache_data(ttl=900)
+    return list(dict.fromkeys(names))[:@st.cache_data(ttl=60)
 def fetch_all_matches(selected_names, start_d, end_d):
     matches, curr, dates_list = list(), start_d, list()
     while curr <= end_d:
@@ -80,28 +106,33 @@ def fetch_all_matches(selected_names, start_d, end_d):
                     ch = c0 if c0["homeAway"] == "home" else c1
                     ca = c1 if c0["homeAway"] == "home" else c0
                     hn, an = ch["team"]["displayName"], ca["team"]["displayName"]
-                    hs = standings.get(hn, {"gf": 1.35, "ga": 1.15})
-                    as_ = standings.get(an, {"gf": 1.15, "ga": 1.35})
-                    lh = max(0.35, min(3.5, (hs["gf"] * 1.12 + as_["ga"]) / 2))
-                    la = max(0.30, min(3.2, (as_["gf"] * 0.92 + hs["ga"]) / 2))
-                    mat = np.zeros((6, 6))
-                    for i in range(6):
-                        for j in range(6):
+                    st_t = ev.get("status", {}).get("type", {})
+                    state = st_t.get("state", "pre")
+                    sh, sa = int(ch.get("score") or 0), int(ca.get("score") or 0)
+                    live = f"🔴 LIVE ({st_t.get('shortDetail','')}) **{sh}-{sa}**" if state == "in" else (f"🏁 FINALE **{sh}-{sa}**" if state == "post" else "⏳ Programmata")
+                    hs = standings.get(hn, {"gf": 1.45, "ga": 1.30})
+                    as_ = standings.get(an, {"gf": 1.30, "ga": 1.40})
+                    lh = max(0.45, min(4.0, (hs["gf"] * 1.18 + as_["ga"]) / 2))
+                    la = max(0.40, min(3.8, (as_["gf"] * 1.04 + hs["ga"]) / 2))
+                    mat = np.zeros((8, 8))
+                    for i in range(8):
+                        for j in range(8):
                             mat[i, j] = ((math.exp(-lh) * (lh ** i)) / math.factorial(i)) * ((math.exp(-la) * (la ** j)) / math.factorial(j))
                     mat /= np.sum(mat)
                     p1, px, p2 = float(np.sum(np.tril(mat, -1))), float(np.sum(np.diag(mat))), float(np.sum(np.triu(mat, 1)))
-                    pu = sum(mat[i, j] for i in range(6) for j in range(6) if i + j <= 2)
-                    pgg = sum(mat[i, j] for i in range(1, 6) for j in range(1, 6))
-                    merc = {"Segno 1 (Casa)": p1, "Segno X (Pareggio)": px, "Segno 2 (Trasferta)": p2, "Over 2.5 Gol": 1.0 - pu, "Under 2.5 Gol": pu, "Gol (Entrambe Segnano)": pgg, "NoGol": 1.0 - pgg}
-                    if p1 >= 0.50:
-                        merc["Doppia Chance 1X"] = (p1 + px) * 0.85
-                    if p2 >= 0.50:
-                        merc["Doppia Chance X2"] = (px + p2) * 0.85
-                    bk = max(merc, key=merc.get)
-                    rp = {"Segno 1 (Casa)": p1, "Segno X (Pareggio)": px, "Segno 2 (Trasferta)": p2, "Doppia Chance 1X": p1 + px, "Doppia Chance X2": px + p2, "Over 2.5 Gol": 1.0 - pu, "Under 2.5 Gol": pu, "Gol (Entrambe Segnano)": pgg, "NoGol": 1.0 - pgg}[bk]
-                    es = sorted([(f"{i}-{j}", float(mat[i, j])) for i in range(5) for j in range(5)], key=lambda x: x[1], reverse=True)
+                    pu = sum(mat[i, j] for i in range(8) for j in range(8) if i + j <= 2)
+                    pgg = sum(mat[i, j] for i in range(1, 8) for j in range(1, 8))
+                    reali = {"Segno 1 (Casa)": p1, "Segno X (Pareggio)": px, "Segno 2 (Trasferta)": p2, "Over 2.5 Gol": 1.0 - pu, "Under 2.5 Gol": pu, "Gol (Entrambe Segnano)": pgg, "NoGol": 1.0 - pgg}
+                    sc_m = dict(reali)
+                    if p1 >= 0.52: reali["Doppia Chance 1X"], sc_m["Doppia Chance 1X"] = p1 + px, (p1 + px) * 0.85
+                    if p2 >= 0.52: reali["Doppia Chance X2"], sc_m["Doppia Chance X2"] = px + p2, (px + p2) * 0.85
+                    ordi = sorted(sc_m.items(), key=lambda x: x[1], reverse=True)
+                    bk = ordi[0][0]
+                    rp = reali[bk]
+                    sbk = next((k for k, _ in ordi[1:] if k not in OPPOSTI.get(bk, set())), ordi[1][0])
+                    es = sorted([(f"{i}-{j}", float(mat[i, j])) for i in range(6) for j in range(6)], key=lambda x: x[1], reverse=True)
                     dt = datetime.strptime(ev["date"][:16], "%Y-%m-%dT%H:%M")
-                    matches.append({"Lega": lega_nome, "Slug": slug, "Data": dt.strftime("%d/%m %H:%M"), "Partita": f"{hn} - {an}", "Casa": hn, "Trasferta": an, "h_id": ch["team"]["id"], "a_id": ca["team"]["id"], "lh": lh, "la": la, "px": px, "Best_Giocata": bk, "Best_Prob": rp, "Quota": round(1 / max(0.05, rp), 2), "Top_Esatti": es[:3]})
+                    matches.append({"Lega": lega_nome, "Slug": slug, "Data": dt.strftime("%d/%m %H:%M"), "Partita": f"{hn} - {an}", "Casa": hn, "Trasferta": an, "h_id": ch["team"]["id"], "a_id": ca["team"]["id"], "lh": lh, "la": la, "px": px, "state": state, "live": live, "presa": verifica_esito(bk, sh, sa) if state == "post" else None, "Best_Giocata": bk, "Best_Prob": rp, "Sec_Giocata": sbk, "Sec_Prob": reali[sbk], "Quota": round(1 / max(0.05, rp), 2), "Top_Esatti": es[:3]})
             except Exception:
                 continue
     return matches
@@ -111,12 +142,12 @@ with st.sidebar:
     tutte = st.checkbox("Seleziona Tutte le Competizioni", value=True)
     scelte = list(LEGHE.keys()) if tutte else st.multiselect("Scegli Leghe/Coppe", list(LEGHE.keys()), default=["Serie A", "Premier League"])
     oggi = datetime.now().date()
-    dr = st.date_input("Intervallo Date", value=(oggi, oggi + timedelta(days=5)), max_value=oggi + timedelta(days=30))
-    avvia = st.button("Analizza Automaticamente", type="primary", use_container_width=True)
+    dr = st.date_input("Intervallo Date", value=(oggi - timedelta(days=1), oggi + timedelta(days=4)), max_value=oggi + timedelta(days=30))
+    avvia = st.button("Aggiorna Risultati & Quote", type="primary", use_container_width=True)
 
 ds, de = dr if isinstance(dr, tuple) and len(dr) == 2 else (oggi, oggi)
 if "dati_partite" not in st.session_state or avvia:
-    with st.spinner("Carico partite, classifiche e marcatori reali..."):
+    with st.spinner("Scarico risultati live, classifiche e probabilità..."):
         st.session_state["dati_partite"] = fetch_all_matches(scelte, ds, de)
 
 partite = st.session_state.get("dati_partite", list())
@@ -124,21 +155,21 @@ if not partite:
     st.warning("Nessuna partita trovata nelle date selezionate.")
     st.stop()
 
-t1, t2, t3, t4 = st.tabs(["📋 Giocate", "🔥 Multipla & Doppie", "🎯 Sistemi", "👟 Top 6 Marcatori"])
+t1, t2, t3, t4, t5 = st.tabs(["📋 Giocate & Live", "🔥 Multipla & Doppie", "🎯 Sistemi", "👟 Top 6 Marcatori", "📊 Resa & Storico"])
 with t1:
     for p in partite:
         with st.container(border=True):
             c1, c2 = st.columns([3, 2])
-            c1.markdown(f"**{p['Partita']}**\n\n{p['Lega']} • {p['Data']}")
+            bg = " • ✅ **PRESA**" if p["presa"] is True else (" • ❌ **PERSA**" if p["presa"] is False else "")
+            c1.markdown(f"**{p['Partita']}** {bg}\n\n{p['Lega']} • {p['Data']} • {p['live']}")
             c2.markdown(f"**{p['Best_Giocata']}**\n\nProb: **{p['Best_Prob']:.1%}** | Quota: **@{p['Quota']}**")
 
 with t2:
     st.subheader("Migliore Multipla (Tutte le Leghe)")
-    tm = sorted(partite, key=lambda x: x["Best_Prob"], reverse=True)[:5]
+    tm = sorted([p for p in partite if p["state"] != "post"] or partite, key=lambda x: x["Best_Prob"], reverse=True)[:5]
     qt, pt = 1.0, 1.0
     for m in tm:
-        qt *= m["Quota"]
-        pt *= m["Best_Prob"]
+        qt *= m["Quota"]; pt *= m["Best_Prob"]
         st.write(f"- **{m['Partita']}** ({m['Lega']}) → **{m['Best_Giocata']}** ({m['Best_Prob']:.1%} @ {m['Quota']})")
     st.success(f"Probabilità Multipla: **{pt:.1%}** | Quota Totale: **@{qt:.2f}**")
     st.divider()
@@ -148,7 +179,7 @@ with t2:
         st.write(f"- **{m['Partita']}** → **{m['Best_Giocata']}** ({m['Best_Prob']:.1%} @ {m['Quota']})")
     st.divider()
     st.subheader("Migliori Singole in Doppia")
-    t4p = sorted(partite, key=lambda x: x["Best_Prob"], reverse=True)[:4]
+    t4p = sorted([p for p in partite if p["state"] != "post"] or partite, key=lambda x: x["Best_Prob"], reverse=True)[:4]
     for a, b in list(combinations(t4p, 2))[:3]:
         st.info(f"**Doppia:** {a['Partita']} (**{a['Best_Giocata']}**) + {b['Partita']} (**{b['Best_Giocata']}**) → **{(a['Best_Prob']*b['Best_Prob']):.1%}** | **@{round(a['Quota']*b['Quota'], 2)}**")
 
@@ -163,9 +194,12 @@ with t3:
         for re in sorted(partite, key=lambda k: k["Top_Esatti"][0][1], reverse=True)[:3]:
             st.write(f"- **{re['Partita']}**: " + " | ".join([f"**{r[0]}** ({r[1]:.1%})" for r in re["Top_Esatti"]]))
     with cc:
-        st.markdown("### 🧩 Integrale")
+        st.markdown("### 🧩 Sistema Integrale")
         for si in sorted(partite, key=lambda k: k["Best_Prob"], reverse=True)[:5]:
-            st.write(f"- **{si['Partita']}** → {'FISSA' if si['Best_Prob'] >= 0.65 else 'DOPPIA'}: **{si['Best_Giocata']}**")
+            if si["Best_Prob"] >= 0.62:
+                st.write(f"- **{si['Partita']}** → **FISSA**: **{si['Best_Giocata']}** ({si['Best_Prob']:.1%})")
+            else:
+                st.write(f"- **{si['Partita']}** → **DOPPIA**: **{si['Best_Giocata']}** ({si['Best_Prob']:.1%}) + **{si['Sec_Giocata']}** ({si['Sec_Prob']:.1%})")
 
 with t4:
     lm = list()
@@ -176,3 +210,14 @@ with t4:
             pg = min(0.65, max(0.18, (xg * 0.28) - (idx * 0.05)))
             lm.append({"Giocatore": nm, "Squadra": sq, "Partita": m["Partita"], "Prob %": f"{pg:.1%}", "Quota": round(1 / pg, 2), "_s": pg})
     st.dataframe(pd.DataFrame(sorted(lm, key=lambda x: x["_s"], reverse=True)[:6]).drop(columns=["_s"], errors="ignore"), use_container_width=True, hide_index=True)
+
+with t5:
+    concluse = [p for p in partite if p["state"] == "post"]
+    if not concluse:
+        st.info("Nessuna partita terminata nell'intervallo selezionato.")
+    else:
+        prese_tot = sum(1 for p in concluse if p["presa"])
+        st.metric("Totale Giocate Azzeccate", f"{prese_tot} su {len(concluse)}", f"{(prese_tot/len(concluse)):.1%}")
+        riep = [{"Tipologia": c, "Azzeccate": f"{sum(1 for p in sub if p['presa'])} / {len(sub)}", "Precisione %": f"{(sum(1 for p in sub if p['presa'])/len(sub)):.1%}"} for c in ["Esito Finale 1X2", "Doppia Chance", "Under / Over 2.5", "Gol / NoGol"] if (sub := [p for p in concluse if cat_m(p["Best_Giocata"]) == c])]
+        st.dataframe(pd.DataFrame(riep), use_container_width=True, hide_index=True)
+
