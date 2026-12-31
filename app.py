@@ -130,19 +130,24 @@ def ftc(sel, sd, ed, qmin):
 
 st.title("⚽ Pronostici & Sistemi Automatici")
 with st.sidebar:
-    tut = st.checkbox("Tutte le leghe (Serie A + B + Coppe)", value=False)
-    solo_b = st.checkbox("Solo Serie B Europee", value=True)
-    if tut:
-        sel = list(LG.keys())
-    elif solo_b:
-        sel = [k for k, v in LG.items() if v.endswith((".2", ".3"))]
-    else:
-        sel = st.multiselect("Seleziona Leghe", list(LG.keys()), default=["Serie A (Italia)", "Serie B (Italia)", "Premier League (Inghilterra)", "EFL Championship (Inghilterra)"])
-    
     qmin = st.slider("Quota Minima Giocata", 1.25, 2.20, 1.45, 0.05)
     og = datetime.now().date()
     dr = st.date_input("Date", value=(og - timedelta(days=1), og + timedelta(days=4)), max_value=og + timedelta(days=30))
     av = st.button("Aggiorna", type="primary", use_container_width=True)
+    
+    st.divider()
+    tut = st.checkbox("Tutte le leghe (comprese coppe)", value=False)
+    st.markdown("**Seleziona singole competizioni:**")
+    
+    def_sel = {"Serie A (Italia)", "Serie B (Italia)", "Premier League (Inghilterra)", "EFL Championship (Inghilterra)"}
+    sel = []
+    for k in LG.keys():
+        if st.checkbox(k, value=(True if tut else (k in def_sel)), key=f"chk_{k}"):
+            sel.append(k)
+
+if not sel:
+    st.warning("Spunta almeno una competizione nella barra laterale.")
+    st.stop()
 
 ds, de = dr if isinstance(dr, tuple) and len(dr) == 2 else (og, og)
 if "dp" not in st.session_state or av or st.session_state.get("qm") != qmin or st.session_state.get("sl_cache") != sel:
