@@ -7,7 +7,7 @@ HD = {"User-Agent": "Mozilla/5.0"}
 P, NL = chr(46), chr(10)
 ST = f"https://site{P}api{P}espn{P}com/apis/site/v2/sports/soccer"
 AP = f"https://site{P}api{P}espn{P}com/apis/v2/sports/soccer"
-OP = {"1": {"2", "X2"}, "2": {"1", "1X"}, "X": {"1", "2"}, "Over 2.5": {"Under 2.5"}, "Under 2.5": {"Over 2.5"}, "Gol": {"NoGol"}, "NoGol": {"Gol"}, "1X": {"2"}, "X2": {"1"}}
+OP = {"1": {"2", "X2", "1X"}, "2": {"1", "1X", "X2"}, "X": {"1", "2", "1X", "X2"}, "Over 2.5": {"Under 2.5"}, "Under 2.5": {"Over 2.5"}, "Gol": {"NoGol"}, "NoGol": {"Gol"}, "1X": {"2", "1", "X"}, "X2": {"1", "2", "X"}}
 
 pr = lambda s: next(iter(s))
 vr = lambda m, h, a: (h > a) if m == "1" else (h == a) if m == "X" else (a > h) if m == "2" else (h >= a) if m == "1X" else (a >= h) if m == "X2" else (h + a >= 3) if m == "Over 2.5" else (h + a <= 2) if m == "Under 2.5" else (h > 0 and a > 0) if m == "Gol" else (h == 0 or a == 0)
@@ -101,8 +101,8 @@ with t2:
     st.success(f"Multipla: **{pt:.1%}** - Quota: **@{qt:.2f}**")
     ls = st.selectbox("Singola Lega", sorted(list(set(p["L"] for p in pts))))
     for m in sorted([p for p in pts if p["L"] == ls], key=lambda x: x["bp"], reverse=True)[:4]: st.write(f"- **{m['P']}** → **{m['bk']}** ({m['bp']:.1%} @ {m['q']})")
-    t4 = sorted([p for p in pts if p["st"] != "post"], key=lambda x: x["bp"], reverse=True)[:4]
-    for a, b in [(t4[i], t4[j]) for i in range(len(t4)) for j in range(i+1, len(t4))][:3]: st.info(f"**Doppia:** {a['P']} (**{a['bk']}**) + {b['P']} (**{b['bk']}**) → **{(a['bp']*b['bp']):.1%}** - **@{round(a['q']*b['q'], 2)}**")
+    tp4 = sorted([p for p in pts if p["st"] != "post"], key=lambda x: x["bp"], reverse=True)[:4]
+    for a, b in [(tp4[i], tp4[j]) for i in range(len(tp4)) for j in range(i+1, len(tp4))][:3]: st.info(f"**Doppia:** {a['P']} (**{a['bk']}**) + {b['P']} (**{b['bk']}**) → **{(a['bp']*b['bp']):.1%}** - **@{round(a['q']*b['q'], 2)}**")
 with t3:
     ca, cb, cc = st.columns(3)
     with ca:
@@ -125,6 +125,9 @@ with t5:
     cn = [p for p in pts if p["st"] == "post"]
     if not cn: st.info("Nessuna partita conclusa.")
     else:
-        st.metric("Azzeccate", f"{sum(1 for p in cn if p['ok'])} / {len(cn)}", f"{(sum(1 for p in cn if p['ok'])/len(cn)):.1%}")
-        ct = (("Consigliata", lambda p: p["ok"]), ("1X2", lambda p: vr(max("1 X 2".split(), key=lambda k: p["rl"][k]), p["sh"], p["sa"])), ("Doppia", lambda p: vr(max("1X X2".split(), key=lambda k: p["rl"][k]), p["sh"], p["sa"])), ("O/U 2.5", lambda p: vr(max(("Over 2.5", "Under 2.5"), key=lambda k: p["rl"][k]), p["sh"], p["sa"])), ("Gol/NoGol", lambda p: vr(max(("Gol", "NoGol"), key=lambda k: p["rl"][k]), p["sh"], p["sa"])), ("Esatti Top 3", lambda p: f"{p['sh']}-{p['sa']}" in [r[0] for r in p["es"]]))
-        st.dataframe(pd.DataFrame([{"Tipo": n, "Presi": f"{sum(1 for p in cn if fn(p))}/{len(cn)}", "Resa": f"{(sum(1 for p in cn if fn(p))/len(cn)):.1%}"} for n, fn in ct]), use_container_width=True, hide_index=True)
+        st.metric("Azzeccate", f"{sum(1 for p in cn if p['ok'])}/{len(cn)}", f"{(sum(1 for p in cn if p['ok'])/len(cn)):.1%}")
+        riep = []
+        for n, ks in [("Consigliata", None), ("1X2", ["1","X","2"]), ("Doppia", ["1X","X2"]), ("O/U 2.5", ["Over 2.5","Under 2.5"]), ("Gol/NoGol", ["Gol","NoGol"]), ("Esatti", "ES")]:
+            ok_n = sum(1 for p in cn if (p["ok"] if ks is None else (f"{p['sh']}-{p['sa']}" in [r[0] for r in p["es"]] if ks == "ES" else vr(max(ks, key=lambda k: p["rl"][k]), p["sh"], p["sa"]))))
+            riep.append({"Tipo": n, "Presi": f"{ok_n}/{len(cn)}", "Resa": f"{(ok_n/len(cn)):.1%}"})
+        st.dataframe(pd.DataFrame(riep), use_container_width=True, hide_index=True)
